@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Glasgow Queen Street &amp; Central — Live Departures</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://unpkg.com/maplibre-gl@4.1.3/dist/maplibre-gl.css" rel="stylesheet">
+  <script src="https://unpkg.com/maplibre-gl@4.1.3/dist/maplibre-gl.js"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:      #080b14;
+      --surface: rgba(8,11,20,0.90);
+      --raised:  rgba(255,255,255,0.03);
+      --border:  rgba(255,255,255,0.07);
+      --hover:   rgba(255,255,255,0.05);
+      --text-1:  #dde3f0;
+      --text-2:  #4e556e;
+      --text-3:  #272c3d;
+      --blue:    #3b82f6;
+      --purple:  #8b5cf6;
+      --green:   #22c55e;
+      --sidebar: 390px;
+      --header:  58px;
+    }
+
+    html, body {
+      height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text-1);
+      font-family: 'Inter', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #app {
+      display: grid;
+      grid-template-columns: var(--sidebar) 1fr;
+      grid-template-rows: var(--header) 1fr;
+      height: 100vh;
+    }
+
+    /* ── Header ── */
+    header {
+      grid-column: 1 / -1;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 28px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      backdrop-filter: blur(20px);
+      z-index: 20;
+    }
+
+    .header-left { display: flex; align-items: center; gap: 14px; }
+
+    .live-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--green); box-shadow: 0 0 10px var(--green);
+      animation: pulse-dot 2.4s ease-in-out infinite; flex-shrink: 0;
+    }
+    @keyframes pulse-dot {
+      0%,100% { opacity:1; box-shadow: 0 0 10px var(--green); }
+      50%      { opacity:.4; box-shadow: 0 0 4px var(--green); }
+    }
+
+    .station-label {
+      font-size: 13px; font-weight: 600;
+      letter-spacing: .06em; text-transform: uppercase;
+    }
+
+    .header-div { width:1px; height:18px; background:var(--border); }
+
+    .window-label {
+      font-size: 11px; color: var(--text-2);
+      letter-spacing: .05em; text-transform: uppercase;
+    }
+
+    #clock {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 19px; font-weight: 500;
+      letter-spacing: .04em; font-variant-numeric: tabular-nums;
+    }
+
+    /* ── Sidebar ── */
+    #sidebar {
+      background: var(--surface);
+      backdrop-filter: blur(20px);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+
+    .sb-top { padding: 18px 20px 0; flex-shrink: 0; }
+
+    .sb-label {
+      font-size: 10px; text-transform: uppercase;
+      letter-spacing: .14em; color: var(--text-2); margin-bottom: 14px;
+    }
+
+    .tabs {
+      display: flex; gap: 2px;
+      background: rgba(255,255,255,0.035);
+      border-radius: 9px; padding: 3px;
+    }
+    .tab {
+      flex:1; padding: 7px 4px; border:none; background:transparent;
+      border-radius: 7px; font-size: 11.5px; font-family: inherit;
+      font-weight: 500; color: var(--text-2);
+      cursor: pointer; transition: background .14s, color .14s;
+      letter-spacing: .02em; white-space: nowrap;
+    }
+    .tab.active { background: rgba(255,255,255,.09); color: var(--text-1); }
+    .tab:hover:not(.active) { background: rgba(255,255,255,.04); }
+
+    .counts {
+      display: flex; gap: 16px;
+      padding: 12px 0 14px;
+      border-bottom: 1px solid var(--border); margin-top: 10px;
+    }
+    .count-chip { font-size: 11px; color: var(--text-2); }
+    .count-chip strong { color: var(--text-1); font-weight: 600; margin-right: 3px; }
+    .count-dot {
+      display: inline-block; width: 7px; height: 7px;
+      border-radius: 2px; margin-right: 5px;
+      vertical-align: middle; position: relative; top: -1px;
+    }
+
+    /* ── Departure list ── */
+    #departures-list {
+      flex:1; overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255,255,255,.06) transparent;
+    }
+    #departures-list::-webkit-scrollbar { width: 3px; }
+    #departures-list::-webkit-scrollbar-thumb {
+      background: rgba(255,255,255,.06); border-radius: 2px;
+    }
+
+    .dep-item {
+      display: grid;
+      grid-template-columns: 56px 1fr 10px;
+      align-items: center; gap: 14px;
+      padding: 13px 20px;
+      border-bottom: 1px solid var(--border);
+      cursor: default;
+      transition: background .12s;
+      position: relative;
+    }
+    /* Left colour stripe — slides in on hover */
+    .dep-item::before {
+      content: ''; position: absolute; left:0; top:0; bottom:0; width:3px;
+      background: var(--stripe, transparent);
+      transform: scaleY(0); transition: transform .15s ease;
+      border-radius: 0 2px 2px 0;
+    }
+    .dep-item:hover::before, .dep-item.active::before { transform: scaleY(1); }
+    .dep-item:hover, .dep-item.active { background: var(--hover); }
+
+    .dep-time {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 16px; font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dep-body { min-width: 0; }
+    .dep-dest {
+      display: block; font-size: 13px; font-weight: 500;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      margin-bottom: 4px;
+    }
+    .dep-meta { display: flex; align-items: center; gap: 7px; }
+    .platform-pill {
+      font-size: 9.5px; font-weight: 600;
+      padding: 2px 7px; border-radius: 100px;
+      text-transform: uppercase; letter-spacing: .05em;
+    }
+    .platform-pill.gqs    { background: rgba(59,130,246,.12); color: #60a5fa; }
+    .platform-pill.gc     { background: rgba(139,92,246,.12); color: #a78bfa; }
+    .platform-pill.subway { background: rgba(234,179,8,.12);  color: #facc15; }
+    .dep-route { font-size: 10px; color: var(--text-2); }
+
+    /* ── Station filter strip ── */
+    .filter-strip {
+      display: flex; gap: 6px; overflow-x: auto;
+      padding: 10px 0 12px; scrollbar-width: none;
+    }
+    .filter-strip::-webkit-scrollbar { display: none; }
+    .filter-chip {
+      flex-shrink: 0; padding: 4px 10px; border: none;
+      background: rgba(255,255,255,.04); border-radius: 100px;
+      font-size: 11px; font-family: inherit; font-weight: 500;
+      color: var(--text-2); cursor: pointer;
+      transition: background .12s, color .12s; white-space: nowrap;
+    }
+    .filter-chip.active { background: rgba(255,255,255,.10); color: var(--text-1); }
+    .filter-chip:hover:not(.active) { background: rgba(255,255,255,.06); }
+
+    .route-pip {
+      width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0;
+      transition: box-shadow .2s;
+    }
+
+    .status-msg {
+      padding: 40px 20px; text-align: center;
+      color: var(--text-2); font-size: 13px; line-height: 1.6;
+    }
+
+    /* ── Legend ── */
+    #legend {
+      padding: 14px 20px; border-top: 1px solid var(--border); flex-shrink: 0;
+    }
+    .legend-label {
+      font-size: 9.5px; text-transform: uppercase;
+      letter-spacing: .14em; color: var(--text-3); margin-bottom: 10px;
+    }
+    #legend-items {
+      display: flex; flex-direction: column; gap: 7px;
+      max-height: 112px; overflow-y: auto; scrollbar-width: none;
+    }
+    .legend-row {
+      display: flex; align-items: center; gap: 9px;
+      font-size: 11px; color: var(--text-2);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .legend-line { width:22px; height:3px; border-radius:2px; flex-shrink:0; }
+
+    /* ── Footer ── */
+    .sb-footer {
+      padding: 8px 20px; border-top: 1px solid var(--border);
+      font-size: 10px; color: var(--text-3);
+      display: flex; justify-content: space-between; align-items: center;
+      flex-shrink: 0;
+    }
+
+    /* ── Map ── */
+    #map { position: relative; }
+    .maplibregl-ctrl-bottom-right { display: none; }
+    .maplibregl-ctrl-bottom-left  { opacity: .3; }
+
+    .gqs-marker, .gc-marker {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: #fff; position: relative; cursor: default;
+    }
+    .gqs-marker { border: 2px solid var(--blue); }
+    .gc-marker  { border: 2px solid #a78bfa; }
+    .subway-marker {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #facc15; cursor: default;
+      will-change: transform;
+    }
+    .gqs-marker::after, .gc-marker::after {
+      content: ''; position: absolute; inset: -7px; border-radius: 50%;
+      animation: ring 2.5s ease-out infinite;
+    }
+    .gqs-marker::after { border: 1.5px solid rgba(59,130,246,.35); }
+    .gc-marker::after  { border: 1.5px solid rgba(167,139,250,.35); }
+    @keyframes ring {
+      0%   { transform: scale(.6); opacity: .8; }
+      100% { transform: scale(2.2); opacity: 0; }
+    }
+
+    #subway-select {
+      width: 100%; padding: 6px 10px; margin: 10px 0 12px;
+      background: rgba(255,255,255,.04); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text-1);
+      font-size: 12px; font-family: inherit; cursor: pointer;
+      appearance: none; outline: none;
+    }
+    #subway-select:focus { border-color: rgba(250,204,21,.4); }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="header-left">
+      <div class="live-dot"></div>
+      <span class="station-label">Glasgow Queen Street &amp; Central</span>
+      <div class="header-div"></div>
+      <span class="window-label">Departures · Next 60 min</span>
+    </div>
+    <div id="clock">--:--:--</div>
+  </header>
+
+  <div id="sidebar">
+    <div class="sb-top">
+      <div class="sb-label">Transport mode</div>
+      <div class="tabs" id="mode-tabs">
+        <button class="tab active" data-mode="rail">Rail</button>
+        <button class="tab" data-mode="subway">Subway</button>
+      </div>
+
+      <div id="rail-filter" class="filter-strip">
+        <button class="filter-chip active" data-station="all">All</button>
+        <button class="filter-chip" data-station="gqs">Queen Street</button>
+        <button class="filter-chip" data-station="gc">Central</button>
+      </div>
+      <div id="subway-filter" style="display:none">
+        <select id="subway-select"><option value="all">All stations</option></select>
+      </div>
+
+      <div class="counts">
+        <span class="count-chip">
+          <span class="count-dot" style="background:#60a5fa"></span>
+          Rail <strong id="rail-count">—</strong>
+        </span>
+        <span class="count-chip">
+          <span class="count-dot" style="background:#facc15"></span>
+          Subway <strong id="subway-count">—</strong>
+        </span>
+      </div>
+    </div>
+
+    <div id="departures-list">
+      <div class="status-msg">Loading departures…</div>
+    </div>
+
+    <div id="legend">
+      <div class="legend-label">Routes on map</div>
+      <div id="legend-items">
+        <div style="color:var(--text-3);font-size:11px">Loading…</div>
+      </div>
+    </div>
+
+    <div class="sb-footer">
+      <span id="last-updated">—</span>
+      <span>transit.land · ScotRail</span>
+    </div>
+  </div>
+
+  <div id="map"></div>
+
+</div>
+<script>
+// ── Constants ───────────────────────────────────────────────────────
+const DEFAULT = { width: 2,   opacity: 0.85, glowWidth: 10, glowOpacity: 0.18 };
+const HOVER   = { width: 3.5, opacity: 1.0,  glowWidth: 18, glowOpacity: 0.40 };
+const DIM     = { width: 1,   opacity: 0.20, glowWidth: 7,  glowOpacity: 0.04 };
+
+// ── State ───────────────────────────────────────────────────────────
+let map          = null;
+let routeColor   = {};   // route_onestop_id → hex color
+let routeName    = {};   // route_onestop_id → short name
+let routeMode    = {};   // route_onestop_id → 'rail' | 'subway'
+let routeHeadsigns = {};
+let loadedRoutes = [];
+let departures   = [];
+let activeMode    = 'rail';
+let activeStation = 'all';
+let hoveredRid    = null;
+
+// ── Clock ───────────────────────────────────────────────────────────
+(function tick() {
+  document.getElementById('clock').textContent =
+    new Date().toLocaleTimeString('en-GB', { hour12: false });
+  setTimeout(tick, 1000);
+})();
+
+// ── Map ─────────────────────────────────────────────────────────────
+function initMap() {
+  map = new maplibregl.Map({
+    container: 'map',
+    style: {
+      version: 8,
+      sources: {
+        carto: {
+          type: 'raster',
+          tiles: ['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'],
+          tileSize: 256,
+          attribution: '© OpenStreetMap © CARTO'
+        }
+      },
+      layers: [{ id: 'bg', type: 'raster', source: 'carto' }]
+    },
+    center: [-4.255, 55.862],
+    zoom: 12,
+    minZoom: 7,
+    maxZoom: 16,
+    maxBounds: [[-8.0, 54.2], [-0.5, 61.2]],
+    attributionControl: false
+  });
+
+  map.on('load', () => {
+    placeStationMarker();
+    loadRoutes();
+  });
+}
+
+const SUBWAY_STATIONS = [
+  { name: 'St Enoch',        lngLat: [-4.25524572622, 55.85726550166] },
+  { name: 'Bridge Street',   lngLat: [-4.2587702279,  55.85191619732] },
+  { name: 'West Street',     lngLat: [-4.265933243,   55.84953756907] },
+  { name: 'Shields Road',    lngLat: [-4.27538255433, 55.84993831696] },
+  { name: 'Kinning Park',    lngLat: [-4.28776573565, 55.85050849125] },
+  { name: 'Cessnock',        lngLat: [-4.29431320651, 55.85208517602] },
+  { name: 'Ibrox',           lngLat: [-4.30467139431, 55.85459678089] },
+  { name: 'Govan',           lngLat: [-4.31060695954, 55.8622596831]  },
+  { name: 'Partick',         lngLat: [-4.30869133846, 55.86983622479] },
+  { name: 'Kelvinhall',      lngLat: [-4.30001055254, 55.8708975779]  },
+  { name: 'Hillhead',        lngLat: [-4.29340831336, 55.87522699462] },
+  { name: 'Kelvinbridge',    lngLat: [-4.27958927553, 55.8742974606]  },
+  { name: 'St Georges Cross',lngLat: [-4.2691933216,  55.8712002241]  },
+  { name: 'Cowcaddens',      lngLat: [-4.25993211474, 55.86807229659] },
+  { name: 'Buchanan Street', lngLat: [-4.25340522299, 55.86245803082] },
+];
+
+function placeStationMarker() {
+  const gqs = Object.assign(document.createElement('div'), { className: 'gqs-marker' });
+  new maplibregl.Marker({ element: gqs, anchor: 'center' })
+    .setLngLat([-4.25065, 55.86235])
+    .setPopup(
+      new maplibregl.Popup({ offset: 16, closeButton: false })
+        .setHTML('<div style="font:600 12px Inter,sans-serif;color:#dde3f0;padding:2px 4px">Glasgow Queen Street</div>')
+    )
+    .addTo(map);
+
+  const gc = Object.assign(document.createElement('div'), { className: 'gc-marker' });
+  new maplibregl.Marker({ element: gc, anchor: 'center' })
+    .setLngLat([-4.25773, 55.85862])
+    .setPopup(
+      new maplibregl.Popup({ offset: 16, closeButton: false })
+        .setHTML('<div style="font:600 12px Inter,sans-serif;color:#dde3f0;padding:2px 4px">Glasgow Central</div>')
+    )
+    .addTo(map);
+
+  // Subway station markers — popup shown on hover, not click, to avoid marker shift
+  const subwayPopup = new maplibregl.Popup({ offset: 12, closeButton: false, closeOnClick: false });
+  SUBWAY_STATIONS.forEach(({ name, lngLat }) => {
+    const el = Object.assign(document.createElement('div'), { className: 'subway-marker' });
+    el.addEventListener('mouseenter', () => {
+      subwayPopup.setLngLat(lngLat)
+        .setHTML(`<div style="font:600 12px Inter,sans-serif;color:#dde3f0;padding:2px 4px">${name}</div>`)
+        .addTo(map);
+    });
+    el.addEventListener('mouseleave', () => subwayPopup.remove());
+    new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat(lngLat).addTo(map);
+  });
+
+  // Subway circle line (close loop back to first station)
+  const circleCoords = [...SUBWAY_STATIONS.map(s => s.lngLat), SUBWAY_STATIONS[0].lngLat];
+  map.addSource('subway-circle', {
+    type: 'geojson',
+    data: { type: 'LineString', coordinates: circleCoords }
+  });
+  map.addLayer({
+    id: 'subway-circle-glow', type: 'line', source: 'subway-circle',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#facc15', 'line-width': 10, 'line-opacity': 0.15 }
+  });
+  map.addLayer({
+    id: 'subway-circle-line', type: 'line', source: 'subway-circle',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#facc15', 'line-width': 2, 'line-opacity': 0.7 }
+  });
+}
+
+// ── Routes ──────────────────────────────────────────────────────────
+
+// transit.land occasionally returns geometry wrapped in a Feature object.
+// Unwrap it so MapLibre always receives a raw Geometry.
+function unwrapGeometry(raw) {
+  if (!raw) return null;
+  if (raw.type === 'Feature')           return raw.geometry;
+  if (raw.type === 'FeatureCollection') return raw.features?.[0]?.geometry ?? null;
+  return raw; // already a Geometry (LineString / MultiLineString)
+}
+
+// Returns true if at least one coordinate falls within Scotland's bounding box.
+function touchesScotland(geom) {
+  const coords = geom.type === 'MultiLineString'
+    ? geom.coordinates.flat()
+    : geom.coordinates;
+  return coords.some(([lon, lat]) => lat > 54.5 && lon > -7.6 && lon < -0.7);
+}
+
+async function loadRoutes() {
+  let routes;
+  try {
+    const r = await fetch('/routes/');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    routes = await r.json();
+  } catch (e) {
+    console.error('[routes] fetch failed:', e);
+    document.getElementById('legend-items').innerHTML =
+      '<div style="color:var(--text-3);font-size:11px">Route data unavailable</div>';
+    return;
+  }
+
+  console.log('[routes] received', routes.length, 'routes:',
+    routes.map(r => ({ id: r.id, color: r.color, geomType: r.geometry?.type ?? 'NULL' }))
+  );
+
+  routes.forEach(r => {
+    routeColor[r.id] = r.color;
+    routeName[r.id]  = r.short_name;
+    routeMode[r.id]  = r.mode || 'rail';
+    const geom = unwrapGeometry(r.geometry);
+    if (geom && touchesScotland(geom)) {
+      try {
+        addShapeLayer(r.id, r.color, geom);
+      } catch (e) {
+        console.error('[routes] addShapeLayer failed for', r.id, ':', e);
+      }
+    } else if (geom) {
+      console.warn('[routes] skipped (no Scotland coords):', r.id);
+    }
+  });
+
+  loadedRoutes = routes;
+  syncRouteVisibility();
+  renderLegend(routes);
+  renderDepartures();
+}
+
+function safeId(rid) { return rid.replace(/[^a-z0-9]/gi, '_'); }
+function layerGlowId(rid) { return 'glow_' + safeId(rid); }
+function layerLineId(rid) { return 'line_' + safeId(rid); }
+
+function addShapeLayer(rid, color, geometry) {
+  const srcId = 'src_' + safeId(rid);
+
+  if (map.getSource(srcId)) {
+    console.warn('[map] source already exists, skipping:', srcId);
+    return;
+  }
+
+  map.addSource(srcId, { type: 'geojson', data: geometry });
+
+  map.addLayer({
+    id: layerGlowId(rid), type: 'line', source: srcId,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': color, 'line-width': DEFAULT.glowWidth, 'line-opacity': DEFAULT.glowOpacity }
+  });
+
+  map.addLayer({
+    id: layerLineId(rid), type: 'line', source: srcId,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': color, 'line-width': DEFAULT.width, 'line-opacity': DEFAULT.opacity }
+  });
+}
+
+function setPaint(rid, p) {
+  const gid = layerGlowId(rid), lid = layerLineId(rid);
+  if (!map.getLayer(lid)) return;
+  map.setPaintProperty(lid, 'line-opacity', p.opacity);
+  map.setPaintProperty(lid, 'line-width',   p.width);
+  map.setPaintProperty(gid, 'line-opacity', p.glowOpacity);
+  map.setPaintProperty(gid, 'line-width',   p.glowWidth);
+}
+
+function setRouteVisible(rid, visible) {
+  const gid = layerGlowId(rid), lid = layerLineId(rid);
+  if (!map.getLayer(lid)) return;
+  const v = visible ? 'visible' : 'none';
+  map.setLayoutProperty(lid, 'visibility', v);
+  map.setLayoutProperty(gid, 'visibility', v);
+}
+
+function syncRouteVisibility() {
+  if (!map) return;
+  Object.keys(routeColor).forEach(rid => setRouteVisible(rid, routeMode[rid] === activeMode));
+  if (hoveredRid && routeMode[hoveredRid] !== activeMode) clearHighlight();
+}
+
+function highlightRoute(rid) {
+  if (hoveredRid === rid || routeMode[rid] !== activeMode) return;
+  Object.keys(routeColor).forEach(r => {
+    if (routeMode[r] === activeMode) setPaint(r, r === rid ? HOVER : DIM);
+  });
+  hoveredRid = rid;
+}
+
+function clearHighlight() {
+  if (!hoveredRid) return;
+  Object.keys(routeColor).forEach(r => {
+    if (routeMode[r] === activeMode) setPaint(r, DEFAULT);
+  });
+  hoveredRid = null;
+}
+
+// ── Departures ──────────────────────────────────────────────────────
+async function loadDepartures() {
+  try {
+    const r = await fetch('/departures/');
+    if (!r.ok) throw new Error(r.statusText);
+    const data = await r.json();
+
+    departures = data.departures || [];
+
+    // Build route → destinations map for legend labels
+    routeHeadsigns = {};
+    departures.forEach(d => {
+      if (!d.route_onestop_id || !d.headsign) return;
+      const dest = d.headsign.replace(/ Rail Station$/, '').replace(/ Station$/, '');
+      if (!routeHeadsigns[d.route_onestop_id]) routeHeadsigns[d.route_onestop_id] = new Set();
+      routeHeadsigns[d.route_onestop_id].add(dest);
+    });
+
+    document.getElementById('rail-count').textContent   = data.rail_count   ?? 0;
+    document.getElementById('subway-count').textContent = data.subway_count ?? 0;
+    document.getElementById('last-updated').textContent =
+      'Updated ' + new Date(data.fetched_at).toLocaleTimeString('en-GB', { hour12: false });
+
+    buildSubwayFilter();
+    renderDepartures();
+    if (loadedRoutes.length) renderLegend(loadedRoutes);
+  } catch (e) {
+    document.getElementById('departures-list').innerHTML =
+      '<div class="status-msg">Could not load departures.<br>Check the server is running.</div>';
+  }
+}
+
+function buildSubwayFilter() {
+  const stations = new Map();
+  departures.filter(d => d.mode === 'subway').forEach(d => {
+    if (!stations.has(d.station)) stations.set(d.station, d.station_name);
+  });
+
+  const sel = document.getElementById('subway-select');
+  sel.innerHTML = [['all', 'All stations'], ...stations.entries()]
+    .map(([id, name]) => `<option value="${id}">${name}</option>`)
+    .join('');
+  sel.value = activeStation;
+
+  sel.onchange = () => {
+    activeStation = sel.value;
+    renderDepartures();
+  };
+}
+
+function renderDepartures() {
+  const filtered = departures.filter(d => {
+    if (d.mode !== activeMode) return false;
+    return activeStation === 'all' || d.station === activeStation;
+  });
+
+  const list = document.getElementById('departures-list');
+  if (!filtered.length) {
+    list.innerHTML = '<div class="status-msg">No departures in this window.</div>';
+    return;
+  }
+
+  list.innerHTML = filtered.map(d => {
+    const rid      = d.route_onestop_id || '';
+    const color    = (rid && routeColor[rid]) || 'rgba(255,255,255,0.18)';
+    const isRail   = d.mode === 'rail';
+    const isGQS    = d.station === 'gqs';
+    const pillClass = isRail ? (isGQS ? 'gqs' : 'gc') : 'subway';
+    const pillLabel = isRail ? (isGQS ? 'Queen Street' : 'Central') : d.station_name;
+    const level     = isRail && d.platform
+      ? (d.platform === 'high_level' ? 'High' : 'Low') + ' Level'
+      : '';
+    const dest = (d.headsign || 'Unknown')
+      .replace(' Rail Station', '').replace(' Station', '');
+
+    return `<div class="dep-item" style="--stripe:${color}" data-rid="${rid}" data-trip="${d.trip_id}">
+      <span class="dep-time">${d.scheduled_time}</span>
+      <div class="dep-body">
+        <span class="dep-dest">${dest}</span>
+        <div class="dep-meta">
+          <span class="platform-pill ${pillClass}">${pillLabel}</span>
+          ${level ? `<span class="dep-route">${level}</span>` : ''}
+        </div>
+      </div>
+      <div class="route-pip" style="background:${color};box-shadow:0 0 7px ${color}80"></div>
+    </div>`;
+  }).join('');
+
+  list.querySelectorAll('.dep-item').forEach(el => {
+    const rid = el.dataset.rid;
+    el.addEventListener('mouseenter', () => {
+      list.querySelectorAll('.dep-item').forEach(e => e.classList.remove('active'));
+      el.classList.add('active');
+      if (rid && map) highlightRoute(rid);
+    });
+    el.addEventListener('mouseleave', () => {
+      el.classList.remove('active');
+      if (map) clearHighlight();
+    });
+  });
+}
+
+function renderLegend(routes) {
+  const visible = routes.filter(r => (r.mode || 'rail') === activeMode);
+  document.getElementById('legend-items').innerHTML = visible.length
+    ? visible.map(r => {
+        const dests = routeHeadsigns[r.id]
+          ? [...routeHeadsigns[r.id]].slice(0, 3).join(', ')
+          : (r.short_name || r.id);
+        return `<div class="legend-row">
+           <div class="legend-line" style="background:${r.color}"></div>
+           <span>${dests}</span>
+         </div>`;
+      }).join('')
+    : '<div style="color:var(--text-3);font-size:11px">No route geometry available</div>';
+}
+
+// ── Mode tabs ────────────────────────────────────────────────────────
+document.querySelectorAll('#mode-tabs .tab').forEach(tab =>
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('#mode-tabs .tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    activeMode    = tab.dataset.mode;
+    activeStation = 'all';
+
+    document.getElementById('rail-filter').style.display   = activeMode === 'rail'   ? '' : 'none';
+    document.getElementById('subway-filter').style.display = activeMode === 'subway' ? '' : 'none';
+
+    if (activeMode === 'rail') {
+      document.querySelectorAll('#rail-filter .filter-chip').forEach((c, i) =>
+        c.classList.toggle('active', i === 0)
+      );
+    } else {
+      const sel = document.getElementById('subway-select');
+      if (sel) sel.value = 'all';
+    }
+
+    syncRouteVisibility();
+    renderDepartures();
+    if (loadedRoutes.length) renderLegend(loadedRoutes);
+  })
+);
+
+document.querySelectorAll('#rail-filter .filter-chip').forEach(chip =>
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('#rail-filter .filter-chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    activeStation = chip.dataset.station;
+    renderDepartures();
+  })
+);
+
+// ── Boot ─────────────────────────────────────────────────────────────
+initMap();
+loadDepartures();
+setInterval(loadDepartures, 30 * 60 * 1000);  // matches 30 min cache TTL
+</script>
+</body>
+</html>
