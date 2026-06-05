@@ -1,6 +1,10 @@
 from pydantic_settings import BaseSettings
 
 
+GLASGOW_BBOX = "-4.395,55.783,-4.127,55.921"
+PROXIMITY_TRANSFER_METRES = 400
+
+
 class Settings(BaseSettings):
     transitland_api_key: str
     transitland_base_url: str = "https://transit.land/api/v2/rest"

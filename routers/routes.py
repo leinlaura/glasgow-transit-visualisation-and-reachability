@@ -19,7 +19,7 @@ import colorsys
 import logging
 import time
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from clients.transitland import TransitlandClient
 from config import settings
@@ -168,4 +168,43 @@ async def get_routes(request: Request):
 
     log.info("Route shapes ready: %d", len(result))
     cache["routes"] = {"ts": time.monotonic(), "data": result}
+    return result
+
+
+@router.get("/by_ids")
+async def get_routes_by_ids(
+    request: Request,
+    ids: str = Query(..., description="Comma-separated route onestop IDs"),
+):
+    """
+    Return geometry for specific route onestop IDs (used by the reachability view).
+    Each route gets a fixed accent colour — not the same palette as the departures view.
+    Cached per ID set for the session cache TTL.
+    """
+    route_ids = [r.strip() for r in ids.split(",") if r.strip()]
+    if not route_ids:
+        return []
+
+    cache_key = "routes_by_ids:" + ",".join(sorted(route_ids))
+    cache = request.app.state.cache
+    cached = cache.get(cache_key)
+    if cached and time.monotonic() - cached["ts"] < request.app.state.cache_ttl:
+        return cached["data"]
+
+    client: TransitlandClient = request.app.state.transitland_client
+    fetched = [r for r in await asyncio.gather(
+        *[_fetch_geometry(client, oid) for oid in route_ids]
+    ) if r is not None]
+
+    total = len(fetched)
+    result = [
+        {
+            "id": item["id"],
+            "color": _route_color(i, total),
+            "geometry": item["geometry"],
+        }
+        for i, item in enumerate(fetched)
+    ]
+
+    cache[cache_key] = {"ts": time.monotonic(), "data": result}
     return result

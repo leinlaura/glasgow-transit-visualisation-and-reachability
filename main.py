@@ -12,8 +12,7 @@ logging.basicConfig(
 
 from clients.transitland import TransitlandClient
 from config import settings
-from routers import departures
-from routers import routes
+from routers import departures, reachability, routes, stops
 
 
 @asynccontextmanager
@@ -34,6 +33,8 @@ app = FastAPI(
 
 app.include_router(departures.router)
 app.include_router(routes.router)
+app.include_router(stops.router)
+app.include_router(reachability.router)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 

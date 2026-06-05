@@ -5,7 +5,7 @@ import logging
 
 import httpx
 
-from config import settings
+from config import GLASGOW_BBOX, settings
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ class TransitlandClient:
         self,
         onestop_id: str,
         *,
-        next_seconds: int = 3600,
+        next_seconds: int = 1800,
     ) -> dict:
         """
         GET /stops/{onestop_id}/departures
@@ -58,6 +58,18 @@ class TransitlandClient:
             data.get("geometry", {}).get("type") if isinstance(data.get("geometry"), dict) else data.get("geometry"),
         )
         return data
+
+    async def get_glasgow_rail_stops(self) -> list[dict]:
+        """GET /stops?bbox=...&served_by_route_types=2 — all rail platform stops in Glasgow."""
+        url = f"{self._base}/stops"
+        params = self._params({
+            "bbox": GLASGOW_BBOX,
+            "served_by_route_types": "2",
+            "limit": 200,
+        })
+        response = await self._http.get(url, params=params)
+        response.raise_for_status()
+        return response.json().get("stops", [])
 
     async def get_routes_for_stop(self, onestop_id: str) -> dict:
         """GET /routes?served_by_onestop_ids=... — routes passing through a stop, with geometry."""
